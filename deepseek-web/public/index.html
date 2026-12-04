@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f1115" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f7f8fa" media="(prefers-color-scheme: light)">
+  <title>DeepSeek Web</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%234d6bfe'/%3E%3Ctext x='32' y='45' font-size='34' font-family='Arial' font-weight='bold' text-anchor='middle' fill='white'%3ED%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="apple-touch-icon"  href="./256x256.ico" sizes="256x256">
+
+  
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <div class="sidebar-head">
+        <div class="brand">
+          <span class="brand-mark">D</span>
+          <span class="brand-name">DeepSeek Web</span>
+        </div>
+        <button id="newChatBtn" class="new-chat" type="button">＋ 新对话</button>
+      </div>
+      <nav id="conversationList" class="conv-list" aria-label="对话列表"></nav>
+      <div class="sidebar-foot">
+        <button id="settingsBtn" class="side-btn" type="button">⚙ 设置</button>
+      </div>
+    </aside>
+    <div id="backdrop" hidden></div>
+
+    <main id="main">
+      <header id="topbar">
+        <button id="menuBtn" class="icon-btn" type="button" aria-label="切换侧边栏" title="收起 / 展开侧边栏">☰</button>
+        <select id="modelSelect" title="选择模型">
+          <option value="deepseek-chat">DeepSeek Chat</option>
+          <option value="deepseek-reasoner">DeepSeek Reasoner(深度思考)</option>
+        </select>
+        <div class="topbar-spacer"></div>
+      </header>
+
+      <div id="chatView">
+        <div id="messages" class="messages" aria-live="polite"></div>
+        <div id="welcome" class="welcome" hidden>
+          <div class="welcome-logo">D</div>
+          <h1>有什么可以帮你的?</h1>
+          <p class="welcome-sub">由 DeepSeek 官方 API 驱动 · 对话记录只保存在本浏览器</p>
+        </div>
+      </div>
+
+      <div class="composer-wrap">
+        <div class="composer">
+          <textarea id="input" rows="1" placeholder="给 DeepSeek 发消息…(Enter 发送,Shift+Enter 换行)"></textarea>
+          <button id="sendBtn" class="send-btn" type="button" title="发送">↑</button>
+          <button id="stopBtn" class="send-btn stop" type="button" title="停止生成" hidden>■</button>
+        </div>
+        <div class="composer-tip">内容由 AI 生成,请自行核实 · 记录仅保存在本浏览器</div>
+      </div>
+    </main>
+  </div>
+
+  <div id="settingsModal" class="overlay" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-label="设置">
+      <div class="modal-head">
+        <h2>设置</h2>
+        <button id="settingsClose" class="icon-btn" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-actions">
+        <button id="settingsClear" class="danger" type="button">清空全部对话</button>
+      </div>
+      <p class="modal-note">对话记录保存在浏览器 localStorage 中,清除浏览器数据会丢失。服务端只转发请求,不保存聊天内容。</p>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
