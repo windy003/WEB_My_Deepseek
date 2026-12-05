@@ -43,7 +43,18 @@
 
   // 每次打开/刷新页面都从空白新对话开始(历史记录仍保留在侧边栏)
   let activeId = null;
-  let webSearchEnabled = localStorage.getItem(LS.webSearch) === '1';
+  // 联网搜索模式:auto(自动判断) / always(始终联网) / off(不联网)
+  let webSearchMode = (() => {
+    try {
+      const saved = localStorage.getItem(LS.webSearch);
+      if (saved === 'auto' || saved === 'always' || saved === 'off') return saved;
+      if (saved === '1') return 'auto'; // 旧版本「开启」迁移为自动
+      if (saved === '0') return 'off';
+    } catch {
+      /* 忽略 */
+    }
+    return 'auto';
+  })();
   let streaming = false;
   let controller = null;
   let streamRefs = null;
@@ -545,6 +556,18 @@
       actions.className = 'msg-actions user-actions';
       actions.hidden = true;
 
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'text-btn';
+      copyBtn.textContent = '复制';
+      copyBtn.title = '复制这条提问';
+      copyBtn.addEventListener('click', async (event) => {
+        event.stopPropagation();
+        await copyText(msg.content);
+        toast('已复制');
+      });
+      actions.appendChild(copyBtn);
+
       const editBtn = document.createElement('button');
       editBtn.type = 'button';
       editBtn.className = 'text-btn';
@@ -857,7 +880,8 @@
         body: JSON.stringify({
           model,
           messages: apiMessages,
-          web_search: webSearchEnabled,
+          web_search: webSearchMode !== 'off',
+          search_auto: webSearchMode === 'auto',
         }),
         signal: controller.signal,
       });
@@ -1048,23 +1072,49 @@
     }
   });
 
+  const SEARCH_MODE_ORDER = ['auto', 'always', 'off'];
+  const SEARCH_MODE_META = {
+    auto: {
+      icon: '🧠',
+      label: '自动联网',
+      hint: '自动判断当前问题是否需要联网搜索,点击切换为「始终联网」',
+      toast: '联网搜索:自动判断',
+    },
+    always: {
+      icon: '🌐',
+      label: '始终联网',
+      hint: '每条消息都会先联网搜索,点击切换为「不联网」',
+      toast: '联网搜索:始终开启',
+    },
+    off: {
+      icon: '🚫',
+      label: '不联网',
+      hint: '不进行联网搜索,点击切换为「自动联网」',
+      toast: '联网搜索:已关闭',
+    },
+  };
+
   function syncWebSearchUI() {
-    els.webSearchBtn.classList.toggle('on', webSearchEnabled);
-    els.webSearchBtn.setAttribute('aria-pressed', webSearchEnabled ? 'true' : 'false');
-    els.webSearchBtn.title = webSearchEnabled
-      ? '联网搜索已开启,点击关闭'
-      : '开启后,发送消息前会先联网搜索相关网页再回答';
+    const meta = SEARCH_MODE_META[webSearchMode];
+    const icon = els.webSearchBtn.querySelector('.chip-icon');
+    const label = els.webSearchBtn.querySelector('.chip-label');
+    if (icon) icon.textContent = meta.icon;
+    if (label) label.textContent = meta.label;
+    els.webSearchBtn.classList.toggle('on', webSearchMode !== 'off');
+    els.webSearchBtn.setAttribute('aria-pressed', webSearchMode !== 'off' ? 'true' : 'false');
+    els.webSearchBtn.title = meta.hint;
   }
 
   els.webSearchBtn.addEventListener('click', () => {
-    webSearchEnabled = !webSearchEnabled;
+    const next = (SEARCH_MODE_ORDER.indexOf(webSearchMode) + 1) % SEARCH_MODE_ORDER.length;
+    webSearchMode = SEARCH_MODE_ORDER[next];
     try {
-      localStorage.setItem(LS.webSearch, webSearchEnabled ? '1' : '0');
+      localStorage.setItem(LS.webSearch, webSearchMode);
     } catch {
       /* 忽略 */
     }
     syncWebSearchUI();
-    toast(webSearchEnabled ? '已开启联网搜索' : '已关闭联网搜索');
+    toast(SEARCH_MODE_META[webSearchMode].toast);
   });
 
   els.input.addEventListener('input', autoResize);

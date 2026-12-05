@@ -257,6 +257,120 @@ def web_search(query: str) -> tuple[list[dict], str]:
     raise RuntimeError(f"未知的搜索服务:{provider}")
 
 
+_SEARCH_PLANNER_PROMPT = """你是联网搜索决策器。请根据对话记录判断:回答用户最新问题是否需要联网搜索获取实时或外部信息。
+
+需要搜索的情况:最新新闻、天气、股价/汇率、比赛比分、产品发布或参数、人物/公司近况、政策法规、网页/链接内容、事实核查、明显带时效性的数据。
+不需要搜索的情况:数学或逻辑计算、写代码/改代码/排查报错、翻译、总结或改写已给出的内容、创作、闲聊、情感交流、纯常识。
+
+如果需要搜索,把最新问题改写成简洁的搜索关键词(结合上下文补全"它/这个"等指代);如果不需要,query 留空。
+只输出一个 JSON 对象,不要输出其它文字,例如:
+{"search": true, "query": "搜索关键词"}
+或
+{"search": false, "query": ""}"""
+
+_URL_RE = re.compile(r"https?://", re.I)
+_HEURISTIC_SEARCH_RE = re.compile(
+    r"(今天|今日|现在|目前|最新|最近|实时|刚刚|本周|本月|今年|"
+    r"新闻|热搜|天气|台风|股价|股票|汇率|金价|油价|比分|赛程|赛事|"
+    r"发布会|发布|上市|价格|多少钱|售价|报价|官网|下载|排行|排名|评测|"
+    r"是什么|是谁|哪家|哪里|地址|推荐|对比|区别|政策|法规|进展|"
+    r"https?://|20\d{2})"
+)
+_HEURISTIC_NO_SEARCH_RE = re.compile(
+    r"(你好|您好|早上好|晚上好|再见|谢谢|哈哈|"
+    r"写代码|改代码|代码|函数|报错|bug|Bug|算法|正则|"
+    r"翻译|总结|润色|改写|写一篇|写个|诗|笑话|故事|"
+    r"数学|计算|证明|推导)"
+)
+
+
+def _heuristic_need_search(query: str) -> bool:
+    q = query.strip()
+    if not q:
+        return False
+    if _URL_RE.search(q):
+        return True
+    has_hint = bool(_HEURISTIC_SEARCH_RE.search(q))
+    pure_task = bool(_HEURISTIC_NO_SEARCH_RE.search(q))
+    if pure_task and not has_hint:
+        return False
+    return has_hint
+
+
+def plan_auto_search(messages: list) -> tuple[bool, str]:
+    """让模型判断最新提问是否需要联网搜索,并给出改写后的查询词。
+
+    模型调用失败时回退到关键词规则,保证不影响正常聊天。
+    """
+    last_user = ""
+    for m in reversed(messages):
+        if (
+            isinstance(m, dict)
+            and m.get("role") == "user"
+            and isinstance(m.get("content"), str)
+            and m["content"].strip()
+        ):
+            last_user = m["content"].strip()
+            break
+    if not last_user:
+        return False, ""
+
+    # 极短寒暄直接跳过,省一次模型调用
+    if len(last_user) <= 3 and not _URL_RE.search(last_user):
+        return False, ""
+
+    if not API_KEY:
+        return _heuristic_need_search(last_user), last_user
+
+    context_lines = []
+    for m in messages[-6:]:
+        if not isinstance(m, dict):
+            continue
+        role, content = m.get("role"), m.get("content")
+        if role not in ("user", "assistant") or not isinstance(content, str):
+            continue
+        text = re.sub(r"\s+", " ", content).strip()
+        if not text:
+            continue
+        if len(text) > 500:
+            text = text[:500] + "…"
+        context_lines.append(("用户" if role == "user" else "助手") + ":" + text)
+
+    try:
+        resp = requests.post(
+            UPSTREAM_URL,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {API_KEY}",
+            },
+            json={
+                "model": "deepseek-chat",
+                "messages": [
+                    {"role": "system", "content": _SEARCH_PLANNER_PROMPT},
+                    {"role": "user", "content": "对话记录:\n" + "\n".join(context_lines)},
+                ],
+                "stream": False,
+                "temperature": 0,
+                "max_tokens": 100,
+            },
+            timeout=(4, 10),
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            content = data["choices"][0]["message"]["content"]
+            match = re.search(r"\{.*\}", content, re.S)
+            parsed = json.loads(match.group(0) if match else content)
+            if bool(parsed.get("search")):
+                query = str(parsed.get("query") or "").strip()
+                return True, query or last_user
+            return False, ""
+        app.logger.warning("自动搜索判断返回 HTTP %s", resp.status_code)
+    except Exception as exc:
+        app.logger.warning("自动搜索判断失败,使用规则回退: %s", exc)
+
+    return _heuristic_need_search(last_user), last_user
+
+
 def build_search_context(results: list[dict]) -> str:
     today = datetime.now().strftime("%Y-%m-%d")
     parts = [
@@ -299,10 +413,14 @@ def api_chat():
         return jsonify({"error": {"message": "messages 不能为空"}}), 400
 
     # 联网搜索:用最后一条用户提问作为查询词,把结果注入该条消息
+    # search_auto=True 时先让模型判断本条提问是否需要搜索
     use_search = bool(payload.get("web_search"))
+    auto_mode = bool(payload.get("search_auto"))
     sources: list[dict] = []
     search_provider = ""
     search_error = ""
+    search_skipped = False
+    search_query = ""
 
     if use_search:
         query = ""
@@ -322,20 +440,31 @@ def api_chat():
         if last_user < 0:
             search_error = "没有可用于搜索的提问内容"
         else:
-            try:
-                sources, search_provider = web_search(query)
-            except Exception as exc:  # 搜索失败不影响正常回答
-                search_error = f"联网搜索失败:{exc}"
-                app.logger.warning("联网搜索失败: %s", exc)
+            if auto_mode:
+                need_search, planned_query = plan_auto_search(messages)
+                if not need_search:
+                    search_skipped = True
+                elif planned_query:
+                    query = planned_query
 
-            if not sources and not search_error:
-                search_error = "未搜索到相关结果"
-            elif sources:
-                context = build_search_context(sources)
-                messages[last_user] = {
-                    "role": "user",
-                    "content": context + "\n\n用户的问题:\n" + messages[last_user]["content"],
-                }
+            if not search_skipped:
+                search_query = query
+                try:
+                    sources, search_provider = web_search(query)
+                except Exception as exc:  # 搜索失败不影响正常回答
+                    search_error = f"联网搜索失败:{exc}"
+                    app.logger.warning("联网搜索失败: %s", exc)
+
+                if not sources and not search_error:
+                    search_error = "未搜索到相关结果"
+                elif sources:
+                    context = build_search_context(sources)
+                    messages[last_user] = {
+                        "role": "user",
+                        "content": context
+                        + "\n\n用户的问题:\n"
+                        + messages[last_user]["content"],
+                    }
 
         search_error = search_error[:200]
 
@@ -382,6 +511,9 @@ def api_chat():
                     "sources": sources,
                     "error": search_error,
                     "provider": search_provider,
+                    "auto": auto_mode,
+                    "skipped": search_skipped,
+                    "query": search_query,
                 }
             }
             yield ("data: " + json.dumps(meta, ensure_ascii=False) + "\n\n").encode("utf-8")
