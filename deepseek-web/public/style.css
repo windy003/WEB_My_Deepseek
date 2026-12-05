@@ -384,6 +384,51 @@ textarea {
   color: var(--text);
 }
 
+/* 用户消息:点击后出现的编辑入口 & 内联编辑框 */
+.user-actions {
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+
+.msg.user .user-actions .text-btn,
+.msg.user .msg-editor .text-btn {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.msg.user .user-actions .text-btn:hover,
+.msg.user .msg-editor .text-btn:hover {
+  color: #fff;
+}
+
+.msg-editor-input {
+  display: block;
+  box-sizing: border-box;
+  width: 260px;
+  max-width: 100%;
+  min-height: 24px;
+  max-height: 320px;
+  padding: 0;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  line-height: inherit;
+  caret-color: #fff;
+}
+
+.msg-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 14px;
+  margin-top: 8px;
+}
+
+.msg-editor-actions .editor-save {
+  font-weight: 600;
+}
+
 /* 思考过程 */
 .reasoning {
   margin: 2px 0 10px;

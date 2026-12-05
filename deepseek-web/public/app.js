@@ -492,8 +492,176 @@
       body.appendChild(actions);
     }
 
+    if (msg.role === 'user') {
+      // 点击提问气泡后显示「编辑」按钮
+      const actions = document.createElement('div');
+      actions.className = 'msg-actions user-actions';
+      actions.hidden = true;
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'text-btn';
+      editBtn.textContent = '编辑';
+      editBtn.title = '重新编辑这条提问';
+      editBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        startEditingUserMessage(conv, idx);
+      });
+      actions.appendChild(editBtn);
+      body.appendChild(actions);
+
+      wrap.addEventListener('click', (event) => {
+        if (
+          streaming ||
+          event.target.closest('.msg-editor') ||
+          wrap.querySelector('.msg-editor')
+        ) {
+          return;
+        }
+        els.messages.querySelectorAll('.user-actions').forEach((el) => {
+          if (el !== actions) el.hidden = true;
+        });
+        actions.hidden = !actions.hidden;
+      });
+    }
+
     wrap.appendChild(body);
     return wrap;
+  }
+
+  // 把一条历史提问切换为内联编辑状态
+  function startEditingUserMessage(conv, idx) {
+    if (streaming) {
+      toast('正在生成回复,请先停止');
+      return;
+    }
+    const pick = () => els.messages.querySelector('.msg.user[data-index="' + idx + '"]');
+    let wrap = pick();
+    if (!wrap) return;
+
+    const existing = wrap.querySelector('.msg-editor');
+    if (existing) {
+      existing.querySelector('textarea').focus();
+      return;
+    }
+    // 其它消息若正在编辑,先恢复原状
+    if (els.messages.querySelector('.msg-editor')) {
+      renderMessages();
+      wrap = pick();
+      if (!wrap) return;
+    }
+
+    const msg = conv.messages[idx];
+    const body = wrap.querySelector('.msg-body');
+    const content = body && body.querySelector('.msg-content');
+    if (!msg || msg.role !== 'user' || !body || !content) return;
+
+    els.messages.querySelectorAll('.user-actions').forEach((el) => {
+      el.hidden = true;
+    });
+    // 先量一下原气泡内容宽度,让编辑框宽度与之接近
+    const contentWidth = content.offsetWidth;
+    content.hidden = true;
+
+    const editor = document.createElement('div');
+    editor.className = 'msg-editor';
+
+    const ta = document.createElement('textarea');
+    ta.className = 'msg-editor-input';
+    ta.rows = 1;
+    ta.spellcheck = false;
+    ta.value = msg.content;
+    ta.style.width = Math.max(contentWidth, 220) + 'px';
+
+    const row = document.createElement('div');
+    row.className = 'msg-editor-actions';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'text-btn';
+    cancelBtn.textContent = '取消';
+    cancelBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      closeEditor();
+    });
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'text-btn editor-save';
+    saveBtn.textContent = '保存并重新生成';
+    saveBtn.title = 'Ctrl+Enter 保存';
+    saveBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      saveEdit();
+    });
+
+    row.append(cancelBtn, saveBtn);
+    editor.append(ta, row);
+    body.appendChild(editor);
+
+    const resize = () => {
+      ta.style.height = 'auto';
+      ta.style.height = Math.min(ta.scrollHeight, 320) + 'px';
+    };
+    ta.addEventListener('input', resize);
+    ta.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        closeEditor();
+        return;
+      }
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        event.key === 'Enter' &&
+        !event.isComposing &&
+        event.keyCode !== 229
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        saveEdit();
+      }
+    });
+
+    // 取消编辑:仅还原这一条,保持当前滚动位置
+    function closeEditor() {
+      editor.remove();
+      content.hidden = false;
+      els.messages.querySelectorAll('.user-actions').forEach((el) => {
+        el.hidden = true;
+      });
+    }
+
+    function saveEdit() {
+      if (streaming) {
+        toast('正在生成回复,请稍候');
+        return;
+      }
+      const text = ta.value.trim();
+      if (!text) {
+        toast('提问内容不能为空');
+        ta.focus();
+        return;
+      }
+      const target = conv.messages[idx];
+      if (!target) {
+        renderMessages();
+        return;
+      }
+      target.content = text;
+      if (idx === 0) conv.title = makeTitle(text);
+      // 后续回复基于旧问题,丢弃并重新生成
+      conv.messages = conv.messages.slice(0, idx + 1);
+      conv.updatedAt = Date.now();
+      persist();
+      renderSidebar();
+      renderMessages();
+      generate(conv);
+    }
+
+    resize();
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
   }
 
   function renderMessages() {
@@ -750,7 +918,7 @@
     els.stopBtn.hidden = !on;
     els.input.placeholder = on
       ? '正在生成回复…'
-      : '给 DeepSeek 发消息…(Enter 发送,Shift+Enter 换行)';
+      : '给 DeepSeek 发消息…(Enter 换行,Ctrl+Enter 发送)';
   }
 
   // ------------------------------------------------------------------
@@ -820,7 +988,8 @@
 
   els.input.addEventListener('input', autoResize);
   els.input.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+    // Enter 默认换行;Ctrl+Enter(或 macOS 的 Cmd+Enter)发送
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) {
       event.preventDefault();
       send();
     }
@@ -843,6 +1012,14 @@
     setTimeout(() => {
       btn.textContent = old;
     }, 1200);
+  });
+
+  // 点击消息以外的区域时,收起「编辑」入口
+  document.addEventListener('click', (event) => {
+    if (event.target.closest('.msg.user')) return;
+    els.messages.querySelectorAll('.user-actions').forEach((el) => {
+      el.hidden = true;
+    });
   });
 
   document.addEventListener('keydown', (event) => {
