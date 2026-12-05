@@ -1,9 +1,9 @@
 $ErrorActionPreference = 'Stop'
 
-$procs = Get-WmiObject Win32_Process | Where-Object {$_.CommandLine -like "*deepseek-web\server.py*"} |   Select-Object  ParentProcessId ,ProcessId, CommandLine
+$procs = Get-WmiObject Win32_Process | Where-Object {$_.CommandLine -like "*WEB_My_Deepseek\deepseek-web\.venv*"} |   Select-Object  ParentProcessId ,ProcessId, CommandLine
 
 if (-not $procs) {
-    Write-Host "No matching process found (deepseek-web\server.py)." -ForegroundColor Yellow
+    Write-Host "No matching process found (WEB_My_Deepseek\deepseek-web)." -ForegroundColor Yellow
 } else {
     foreach ($p in $procs) {
         Write-Host "Killing PID $($p.ProcessId): $($p.CommandLine)" -ForegroundColor Cyan

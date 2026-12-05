@@ -9,9 +9,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import sys
+from datetime import datetime
+from html import unescape
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
 
 import requests
 from flask import (
@@ -54,6 +58,17 @@ try:
 except ValueError:
     PORT = 3000
 
+# 联网搜索(可选):SEARCH_PROVIDER = auto / bocha / tavily / ddg
+# auto:优先使用已配置 Key 的服务,都没有则用免密钥的 DuckDuckGo
+SEARCH_PROVIDER = (os.environ.get("SEARCH_PROVIDER", "auto").strip().lower() or "auto")
+BOCHA_API_KEY = os.environ.get("BOCHA_API_KEY", "").strip()
+TAVILY_API_KEY = os.environ.get("TAVILY_API_KEY", "").strip()
+try:
+    SEARCH_RESULTS = int(os.environ.get("SEARCH_RESULTS", "5"))
+except ValueError:
+    SEARCH_RESULTS = 5
+SEARCH_RESULTS = max(1, min(10, SEARCH_RESULTS))
+
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024  # 请求体上限 2MB
 
@@ -70,6 +85,196 @@ def index():
 def static_files(filename: str):
     # send_from_directory 内部会做路径穿越防护
     return send_from_directory(PUBLIC_DIR, filename)
+
+
+# --------------------------------------------------------------------------
+# 联网搜索(服务端执行,浏览器不接触搜索 Key)
+# --------------------------------------------------------------------------
+_DDG_BODY_RE = re.compile(r'<div[^>]+class="[^"]*result__body[^"]*"', re.I)
+_DDG_LINK_RE = re.compile(
+    r'<a[^>]+class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
+    re.I | re.S,
+)
+_DDG_SNIPPET_RE = re.compile(
+    r'<(?:a|div|span)[^>]+class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</(?:a|div|span)>',
+    re.I | re.S,
+)
+_TAG_RE = re.compile(r"<[^>]+>")
+
+_SEARCH_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+)
+
+
+def _plain_text(fragment: str) -> str:
+    text = _TAG_RE.sub(" ", fragment)
+    return re.sub(r"\s+", " ", unescape(text)).strip()
+
+
+def _clean_url(href: str) -> str:
+    href = (href or "").strip()
+    if href.startswith("//"):
+        href = "https:" + href
+    parsed = urlparse(href)
+    if parsed.netloc.endswith("duckduckgo.com") and parsed.path.startswith("/l/"):
+        target = parse_qs(parsed.query).get("uddg")
+        if target:
+            return unquote(target[0])
+    return href
+
+
+def _ddg_search(query: str, count: int) -> list[dict]:
+    """免密钥:DuckDuckGo HTML 版结果页。"""
+    resp = requests.post(
+        "https://html.duckduckgo.com/html/",
+        data={"q": query, "kl": "wt-wt"},
+        headers={
+            "User-Agent": _SEARCH_UA,
+            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+            "Referer": "https://duckduckgo.com/",
+        },
+        timeout=(6, 15),
+    )
+    resp.raise_for_status()
+
+    results: list[dict] = []
+    blocks = _DDG_BODY_RE.split(resp.text)[1:]
+    for block in blocks:
+        link = _DDG_LINK_RE.search(block)
+        if not link:
+            continue
+        url = _clean_url(unescape(link.group(1)))
+        if not url.startswith("http"):
+            continue
+        title = _plain_text(link.group(2)) or url
+        snippet_match = _DDG_SNIPPET_RE.search(block)
+        snippet = _plain_text(snippet_match.group(1)) if snippet_match else ""
+        results.append({"title": title, "url": url, "snippet": snippet})
+        if len(results) >= count:
+            break
+    return results
+
+
+def _bocha_search(query: str, count: int) -> list[dict]:
+    """博查 Web Search API(需要 BOCHA_API_KEY)。"""
+    resp = requests.post(
+        "https://api.bochaai.com/v1/web-search",
+        headers={
+            "Authorization": f"Bearer {BOCHA_API_KEY}",
+            "Content-Type": "application/json",
+        },
+        json={
+            "query": query,
+            "summary": True,
+            "count": count,
+            "freshness": "noLimit",
+        },
+        timeout=(6, 15),
+    )
+    if resp.status_code != 200:
+        raise RuntimeError(f"博查返回 HTTP {resp.status_code}")
+    data = resp.json()
+    block = data.get("data") if isinstance(data.get("data"), dict) else data
+    pages = ((block or {}).get("webPages") or {}).get("value") or []
+    results: list[dict] = []
+    for item in pages:
+        if not isinstance(item, dict):
+            continue
+        url = item.get("url") or ""
+        if not url.startswith("http"):
+            continue
+        results.append(
+            {
+                "title": item.get("name") or url,
+                "url": url,
+                "snippet": item.get("summary") or item.get("snippet") or "",
+            }
+        )
+        if len(results) >= count:
+            break
+    return results
+
+
+def _tavily_search(query: str, count: int) -> list[dict]:
+    """Tavily Search API(需要 TAVILY_API_KEY)。"""
+    resp = requests.post(
+        "https://api.tavily.com/search",
+        headers={
+            "Authorization": f"Bearer {TAVILY_API_KEY}",
+            "Content-Type": "application/json",
+        },
+        json={
+            "query": query,
+            "max_results": count,
+            "search_depth": "basic",
+            "include_answer": False,
+        },
+        timeout=(6, 15),
+    )
+    if resp.status_code != 200:
+        raise RuntimeError(f"Tavily 返回 HTTP {resp.status_code}")
+    data = resp.json()
+    results: list[dict] = []
+    for item in data.get("results") or []:
+        if not isinstance(item, dict):
+            continue
+        url = item.get("url") or ""
+        if not url.startswith("http"):
+            continue
+        results.append(
+            {
+                "title": item.get("title") or url,
+                "url": url,
+                "snippet": item.get("content") or "",
+            }
+        )
+        if len(results) >= count:
+            break
+    return results
+
+
+def web_search(query: str) -> tuple[list[dict], str]:
+    provider = SEARCH_PROVIDER
+    if provider == "auto":
+        if BOCHA_API_KEY:
+            provider = "bocha"
+        elif TAVILY_API_KEY:
+            provider = "tavily"
+        else:
+            provider = "ddg"
+
+    if provider == "bocha":
+        if not BOCHA_API_KEY:
+            raise RuntimeError("未配置 BOCHA_API_KEY")
+        return _bocha_search(query, SEARCH_RESULTS), "bocha"
+    if provider == "tavily":
+        if not TAVILY_API_KEY:
+            raise RuntimeError("未配置 TAVILY_API_KEY")
+        return _tavily_search(query, SEARCH_RESULTS), "tavily"
+    if provider in ("ddg", "duckduckgo"):
+        return _ddg_search(query, SEARCH_RESULTS), "duckduckgo"
+    raise RuntimeError(f"未知的搜索服务:{provider}")
+
+
+def build_search_context(results: list[dict]) -> str:
+    today = datetime.now().strftime("%Y-%m-%d")
+    parts = [
+        f"以下是我刚从网络上检索到的搜索结果(检索日期:{today})。",
+        "请优先依据这些结果回答,引用时用 [编号] 标注来源。",
+        "若结果不足或相互矛盾,请如实说明,可结合你自己的知识补充,但不要编造来源。",
+        "",
+    ]
+    for i, item in enumerate(results, 1):
+        snippet = re.sub(r"\s+", " ", str(item.get("snippet") or "")).strip()
+        if len(snippet) > 500:
+            snippet = snippet[:500] + "…"
+        parts.append(f"[{i}] {item.get('title') or item.get('url')}")
+        parts.append(f"链接:{item.get('url')}")
+        if snippet:
+            parts.append(f"摘要:{snippet}")
+        parts.append("")
+    return "\n".join(parts).strip()
 
 
 # --------------------------------------------------------------------------
@@ -92,6 +297,47 @@ def api_chat():
     messages = payload.get("messages")
     if not isinstance(messages, list) or not messages:
         return jsonify({"error": {"message": "messages 不能为空"}}), 400
+
+    # 联网搜索:用最后一条用户提问作为查询词,把结果注入该条消息
+    use_search = bool(payload.get("web_search"))
+    sources: list[dict] = []
+    search_provider = ""
+    search_error = ""
+
+    if use_search:
+        query = ""
+        last_user = -1
+        for i in range(len(messages) - 1, -1, -1):
+            m = messages[i]
+            if (
+                isinstance(m, dict)
+                and m.get("role") == "user"
+                and isinstance(m.get("content"), str)
+                and m["content"].strip()
+            ):
+                query = m["content"].strip()
+                last_user = i
+                break
+
+        if last_user < 0:
+            search_error = "没有可用于搜索的提问内容"
+        else:
+            try:
+                sources, search_provider = web_search(query)
+            except Exception as exc:  # 搜索失败不影响正常回答
+                search_error = f"联网搜索失败:{exc}"
+                app.logger.warning("联网搜索失败: %s", exc)
+
+            if not sources and not search_error:
+                search_error = "未搜索到相关结果"
+            elif sources:
+                context = build_search_context(sources)
+                messages[last_user] = {
+                    "role": "user",
+                    "content": context + "\n\n用户的问题:\n" + messages[last_user]["content"],
+                }
+
+        search_error = search_error[:200]
 
     body = {
         "model": payload.get("model") or "deepseek-chat",
@@ -129,6 +375,17 @@ def api_chat():
         return jsonify(data), upstream.status_code
 
     def generate():
+        # 先把本次搜索的来源/错误作为一条 SSE 元数据发给前端
+        if use_search:
+            meta = {
+                "dsw_search": {
+                    "sources": sources,
+                    "error": search_error,
+                    "provider": search_provider,
+                }
+            }
+            yield ("data: " + json.dumps(meta, ensure_ascii=False) + "\n\n").encode("utf-8")
+
         try:
             # chunk_size=None:数据到多少转发多少,保证逐字效果
             for chunk in upstream.iter_content(chunk_size=None):

@@ -6,6 +6,8 @@
 - 流式输出(逐字显示)、DeepSeek Chat / Reasoner 双模型
 - Reasoner 的思考过程(reasoning_content)折叠展示
 - 多轮对话、对话列表、本地历史
+- 联网搜索开关(输入框上方「🌐 联网搜索」,搜索结果带参考来源)
+- 点击历史提问可重新编辑并重新生成回答
 - Markdown 渲染、表格、代码块一键复制
 - 界面跟随系统深色 / 浅色模式,移动端适配
 - 局域网多设备访问(手机 / 平板连接同一个 Wi-Fi 即可)
@@ -84,6 +86,18 @@ netsh advfirewall firewall add rule name="DeepSeek Web 3000" dir=in action=allow
 | `DEEPSEEK_API_KEY` | DeepSeek API 密钥(必填) | 无 |
 | `PORT` | 监听端口 | `3000` |
 | `DEEPSEEK_API_URL` | 上游地址,一般不用改 | `https://api.deepseek.com/chat/completions` |
+| `SEARCH_PROVIDER` | 联网搜索服务:`auto` / `bocha` / `tavily` / `ddg` | `auto` |
+| `BOCHA_API_KEY` | 博查 Web Search 密钥(可选) | 无 |
+| `TAVILY_API_KEY` | Tavily 搜索密钥(可选) | 无 |
+| `SEARCH_RESULTS` | 每次搜索取回的结果条数(1–10) | `5` |
+
+联网搜索说明:
+
+- 网页上的「🌐 联网搜索」开关默认关闭,状态记在浏览器里
+- 开启后,服务端先用你最后一条提问去搜索,把结果注入上下文再让模型回答,回答下方会列出参考来源
+- `SEARCH_PROVIDER=auto` 时:填了 `BOCHA_API_KEY` 用博查,填了 `TAVILY_API_KEY` 用 Tavily,都没填则用免密钥的 DuckDuckGo
+- 搜索 Key 只放在 `.env` 中,浏览器接触不到
+- DuckDuckGo 免密钥方案偶尔会被限流,失败时会自动降级为直接回答(会提示)
 
 模型在网页右上角切换:`deepseek-chat`(快)、`deepseek-reasoner`(深度思考,会先输出思考过程)。
 

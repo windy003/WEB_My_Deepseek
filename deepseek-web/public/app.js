@@ -9,6 +9,7 @@
     active: 'dsw.active.v1',
     model: 'dsw.model.v1',
     sidebar: 'dsw.sidebar.v1',
+    webSearch: 'dsw.websearch.v1',
   };
   const MAX_CONTEXT_MESSAGES = 60;
 
@@ -27,6 +28,7 @@
     input: $('#input'),
     sendBtn: $('#sendBtn'),
     stopBtn: $('#stopBtn'),
+    webSearchBtn: $('#webSearchBtn'),
     settingsModal: $('#settingsModal'),
     settingsClose: $('#settingsClose'),
     settingsClear: $('#settingsClear'),
@@ -39,7 +41,9 @@
     (c) => c && typeof c.id === 'string' && Array.isArray(c.messages)
   );
 
-  let activeId = localStorage.getItem(LS.active) || null;
+  // 每次打开/刷新页面都从空白新对话开始(历史记录仍保留在侧边栏)
+  let activeId = null;
+  let webSearchEnabled = localStorage.getItem(LS.webSearch) === '1';
   let streaming = false;
   let controller = null;
   let streamRefs = null;
@@ -426,6 +430,45 @@
   // ------------------------------------------------------------------
   // 消息渲染
   // ------------------------------------------------------------------
+  function buildSourcesBlock(sources) {
+    const details = document.createElement('details');
+    details.className = 'sources';
+    details.open = true;
+
+    const summary = document.createElement('summary');
+    summary.textContent = '参考来源(' + sources.length + ')';
+
+    const list = document.createElement('ol');
+    for (const src of sources) {
+      if (!src || !src.url) continue;
+      let parsed;
+      try {
+        parsed = new URL(src.url);
+      } catch {
+        continue;
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
+
+      const li = document.createElement('li');
+      const link = document.createElement('a');
+      link.href = parsed.href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = src.title || parsed.hostname;
+      li.appendChild(link);
+
+      const site = document.createElement('span');
+      site.className = 'src-site';
+      site.textContent = parsed.hostname.replace(/^www\./, '');
+      li.appendChild(site);
+
+      list.appendChild(li);
+    }
+
+    details.append(summary, list);
+    return details;
+  }
+
   function renderMessage(msg, idx, conv) {
     const wrap = document.createElement('div');
     wrap.className = 'msg ' + msg.role;
@@ -466,6 +509,10 @@
       content.innerHTML = renderMarkdown(msg.content);
     }
     body.appendChild(content);
+
+    if (msg.role === 'assistant' && Array.isArray(msg.sources) && msg.sources.length) {
+      body.appendChild(buildSourcesBlock(msg.sources));
+    }
 
     if (msg.role === 'assistant' && !streaming && msg.content) {
       const actions = document.createElement('div');
@@ -807,7 +854,11 @@
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, messages: apiMessages }),
+        body: JSON.stringify({
+          model,
+          messages: apiMessages,
+          web_search: webSearchEnabled,
+        }),
         signal: controller.signal,
       });
 
@@ -849,6 +900,17 @@
           } catch {
             continue;
           }
+          if (json.dsw_search) {
+            const meta = json.dsw_search;
+            if (Array.isArray(meta.sources) && meta.sources.length) {
+              assistant.sources = meta.sources;
+            }
+            if (meta.error) toast(meta.error);
+            // 来源一到就显示出来
+            if (assistant.sources) renderMessages();
+            continue;
+          }
+
           if (json.error) {
             throw new Error(json.error.message || 'API 返回错误');
           }
@@ -986,6 +1048,25 @@
     }
   });
 
+  function syncWebSearchUI() {
+    els.webSearchBtn.classList.toggle('on', webSearchEnabled);
+    els.webSearchBtn.setAttribute('aria-pressed', webSearchEnabled ? 'true' : 'false');
+    els.webSearchBtn.title = webSearchEnabled
+      ? '联网搜索已开启,点击关闭'
+      : '开启后,发送消息前会先联网搜索相关网页再回答';
+  }
+
+  els.webSearchBtn.addEventListener('click', () => {
+    webSearchEnabled = !webSearchEnabled;
+    try {
+      localStorage.setItem(LS.webSearch, webSearchEnabled ? '1' : '0');
+    } catch {
+      /* 忽略 */
+    }
+    syncWebSearchUI();
+    toast(webSearchEnabled ? '已开启联网搜索' : '已关闭联网搜索');
+  });
+
   els.input.addEventListener('input', autoResize);
   els.input.addEventListener('keydown', (event) => {
     // Enter 默认换行;Ctrl+Enter(或 macOS 的 Cmd+Enter)发送
@@ -1033,14 +1114,10 @@
   // ------------------------------------------------------------------
   function init() {
     els.modelSelect.value = localStorage.getItem(LS.model) || 'deepseek-chat';
+    syncWebSearchUI();
 
     if (localStorage.getItem(LS.sidebar) === 'collapsed') {
       document.body.classList.add('sidebar-collapsed');
-    }
-
-    if (activeId && !currentConversation()) {
-      activeId = null;
-      persist();
     }
 
     renderSidebar();
