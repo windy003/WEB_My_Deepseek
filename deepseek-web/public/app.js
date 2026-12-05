@@ -21,6 +21,7 @@
     conversationList: $('#conversationList'),
     newChatBtn: $('#newChatBtn'),
     menuBtn: $('#menuBtn'),
+    newChatTopBtn: $('#newChatTopBtn'),
     modelSelect: $('#modelSelect'),
     settingsBtn: $('#settingsBtn'),
     messages: $('#messages'),
@@ -1063,6 +1064,7 @@
   });
   els.backdrop.addEventListener('click', closeSidebar);
   els.newChatBtn.addEventListener('click', newConversation);
+  els.newChatTopBtn.addEventListener('click', newConversation);
 
   els.modelSelect.addEventListener('change', () => {
     try {

@@ -282,6 +282,11 @@ textarea {
   color: var(--text);
 }
 
+.new-chat-top {
+  font-size: 22px;
+  line-height: 1;
+}
+
 #chatView {
   position: relative;
   flex: 1;
