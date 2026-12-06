@@ -319,9 +319,6 @@ def plan_auto_search(messages: list) -> tuple[bool, str]:
     if len(last_user) <= 3 and not _URL_RE.search(last_user):
         return False, ""
 
-    if not API_KEY:
-        return _heuristic_need_search(last_user), last_user
-
     context_lines = []
     for m in messages[-6:]:
         if not isinstance(m, dict):
