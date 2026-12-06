@@ -62,6 +62,8 @@
   let collapsedReasoning = false;
   let renderQueued = false;
   let toastTimer = null;
+  // 哪些长提问当前是展开状态(按消息对象记录,重新渲染后仍保持)
+  const expandedUserMessages = new WeakSet();
 
   // ------------------------------------------------------------------
   // 小工具
@@ -552,7 +554,7 @@
     }
 
     if (msg.role === 'user') {
-      // 点击提问气泡后显示「编辑」按钮
+      // 长按提问气泡后显示「复制 / 编辑」
       const actions = document.createElement('div');
       actions.className = 'msg-actions user-actions';
       actions.hidden = true;
@@ -581,18 +583,92 @@
       actions.appendChild(editBtn);
       body.appendChild(actions);
 
-      wrap.addEventListener('click', (event) => {
+      const showActions = () => {
+        els.messages.querySelectorAll('.user-actions').forEach((el) => {
+          if (el !== actions) el.hidden = true;
+        });
+        actions.hidden = false;
+      };
+
+      // 长按提问气泡(触屏按住或鼠标按住)显示「复制 / 编辑」
+      let pressTimer = null;
+      let pressStartX = 0;
+      let pressStartY = 0;
+      let longPressed = false;
+
+      const cancelPress = () => {
+        if (pressTimer !== null) {
+          clearTimeout(pressTimer);
+          pressTimer = null;
+        }
+      };
+
+      wrap.addEventListener('pointerdown', (event) => {
+        if (streaming) return;
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
         if (
-          streaming ||
           event.target.closest('.msg-editor') ||
+          event.target.closest('.text-btn') ||
           wrap.querySelector('.msg-editor')
         ) {
           return;
         }
-        els.messages.querySelectorAll('.user-actions').forEach((el) => {
-          if (el !== actions) el.hidden = true;
-        });
-        actions.hidden = !actions.hidden;
+        longPressed = false;
+        pressStartX = event.clientX;
+        pressStartY = event.clientY;
+        cancelPress();
+        pressTimer = setTimeout(() => {
+          pressTimer = null;
+          longPressed = true;
+          if (navigator.vibrate) {
+            try {
+              navigator.vibrate(12);
+            } catch {
+              /* 忽略 */
+            }
+          }
+          showActions();
+        }, 480);
+      });
+
+      wrap.addEventListener('pointermove', (event) => {
+        if (pressTimer === null) return;
+        if (
+          Math.abs(event.clientX - pressStartX) > 10 ||
+          Math.abs(event.clientY - pressStartY) > 10
+        ) {
+          cancelPress();
+        }
+      });
+      wrap.addEventListener('pointerup', cancelPress);
+      wrap.addEventListener('pointercancel', cancelPress);
+      wrap.addEventListener('pointerleave', cancelPress);
+      // 阻止系统长按菜单,统一由上面的长按逻辑处理
+      wrap.addEventListener('contextmenu', (event) => event.preventDefault());
+
+      // 单击长提问:展开 / 折叠;短提问单击不做事
+      wrap.addEventListener('click', (event) => {
+        if (
+          streaming ||
+          event.target.closest('.msg-editor') ||
+          event.target.closest('.text-btn') ||
+          wrap.querySelector('.msg-editor')
+        ) {
+          return;
+        }
+        if (longPressed) {
+          longPressed = false;
+          return;
+        }
+        actions.hidden = true;
+        const contentEl = wrap.querySelector('.msg-content');
+        if (!contentEl || !contentEl.classList.contains('clampable')) return;
+        const collapsed = contentEl.classList.contains('clamp');
+        contentEl.classList.toggle('clamp', !collapsed);
+        contentEl.setAttribute('aria-expanded', collapsed ? 'true' : 'false');
+        contentEl.title = collapsed ? '点击折叠' : '点击展开';
+        if (collapsed) expandedUserMessages.add(msg);
+        else expandedUserMessages.delete(msg);
       });
     }
 
@@ -744,8 +820,42 @@
 
     if (!hasMessages) return;
 
+    // 按「一轮问答」分组:每条提问开启一个新 turn,
+    // 这样提问只会在自己这轮回复的范围内吸顶
+    let turn = null;
     conv.messages.forEach((msg, idx) => {
-      els.messages.appendChild(renderMessage(msg, idx, conv));
+      if (!turn || msg.role === 'user') {
+        turn = document.createElement('div');
+        turn.className = 'turn';
+        els.messages.appendChild(turn);
+      }
+      turn.appendChild(renderMessage(msg, idx, conv));
+    });
+
+    // 长提问:超过一行时默认折叠为一行,点击可展开 / 折叠
+    els.messages.querySelectorAll('.msg.user .msg-content').forEach((content) => {
+      const wrap = content.closest('.msg');
+      const msg = wrap && conv.messages[Number(wrap.dataset.index)];
+      if (!msg) return;
+
+      const styles = getComputedStyle(content);
+      let lineHeight = parseFloat(styles.lineHeight);
+      if (!lineHeight || Number.isNaN(lineHeight)) {
+        lineHeight = (parseFloat(styles.fontSize) || 16) * 1.7;
+      }
+      const isLong = content.scrollHeight > lineHeight + 2;
+      if (!isLong) {
+        content.classList.remove('clampable', 'clamp');
+        content.removeAttribute('aria-expanded');
+        content.removeAttribute('title');
+        return;
+      }
+
+      content.classList.add('clampable');
+      const expanded = expandedUserMessages.has(msg);
+      content.classList.toggle('clamp', !expanded);
+      content.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      content.title = expanded ? '点击折叠' : '点击展开';
     });
 
     if (streaming) {

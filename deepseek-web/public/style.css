@@ -324,8 +324,20 @@ textarea {
   line-height: 1.7;
 }
 
+/* 一轮问答(提问 + 它后面的回复),用于限定提问的吸顶范围 */
+.turn {
+  position: relative;
+}
+
+/* 提问在所属这一轮问答内吸顶:
+   阅读长回复时提问不会滑出屏幕;
+   滚到下一轮问答时由下一个提问接管,切换对话则显示该对话自己的提问 */
 .msg.user {
+  position: sticky;
+  top: 0;
+  z-index: 3;
   justify-content: flex-end;
+  background: var(--bg);
 }
 
 .msg .avatar {
@@ -359,6 +371,10 @@ textarea {
 
 .msg.user .msg-content {
   color: #fff;
+  /* 长按由应用自己处理(显示复制/编辑),关闭系统长按选择与菜单 */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .msg-content {
@@ -368,6 +384,18 @@ textarea {
 
 .msg-content.plain {
   white-space: pre-wrap;
+}
+
+/* 长提问默认只显示一行,点击展开 / 折叠 */
+.msg.user .msg-content.clampable {
+  cursor: pointer;
+}
+
+.msg.user .msg-content.clamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .msg-actions {

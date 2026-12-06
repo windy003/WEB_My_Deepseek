@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>sticky-test</title>
+  <style>
+    html, body { margin: 0; height: 100%; }
+    iframe { border: 0; width: 100vw; height: 100vh; display: block; }
+    #diag { position: fixed; left: 8px; bottom: 8px; z-index: 9999; font: 12px monospace; background: #ff0; color: #000; padding: 4px; white-space: pre; }
+  </style>
+</head>
+<body>
+<script>
+  const question = '这是一个很长的提问,用来测试长提问只显示一行以及吸顶效果。'.repeat(5);
+  const answer = [
+    '## 测试回复',
+    '这是一段回复,用于撑高消息区域,方便验证提问在滚动时是否吸顶。'.repeat(8),
+    '',
+    '### 小节',
+    ...Array.from({ length: 12 }, (_, i) => (i + 1) + '. 这是第 ' + (i + 1) + ' 条内容,用来制造滚动。'),
+    '',
+    '最后的段落。'.repeat(20),
+  ].join('\n');
+
+  localStorage.setItem('dsw.conversations.v1', JSON.stringify([{
+    id: 'test-conv',
+    title: '长提问测试',
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    messages: [
+      { role: 'user', content: question, ts: Date.now() },
+      { role: 'assistant', content: answer, ts: Date.now() },
+      { role: 'user', content: '第二个问题', ts: Date.now() },
+      { role: 'assistant', content: '第二个回复。'.repeat(30), ts: Date.now() },
+    ],
+  }]));
+
+  const frame = document.createElement('iframe');
+  frame.src = '/';
+  document.body.appendChild(frame);
+  const diag = document.createElement('div');
+  diag.id = 'diag';
+  diag.textContent = 'waiting';
+  document.body.appendChild(diag);
+
+  frame.addEventListener('load', () => {
+    setTimeout(() => {
+      const doc = frame.contentDocument;
+      const item = doc.querySelector('.conv-item');
+      if (!item) { diag.textContent = 'no conv item'; return; }
+      item.click();
+      setTimeout(() => {
+        const messages = doc.getElementById('messages');
+        messages.scrollTop = 700;
+        const first = doc.querySelector('.msg.user .msg-content');
+        const wrap = first.closest('.msg');
+        const cs = getComputedStyle(wrap);
+        const r = wrap.getBoundingClientRect();
+        const mr = messages.getBoundingClientRect();
+        const ci = getComputedStyle(first);
+        const result = {
+          scrollTop: Math.round(messages.scrollTop),
+          wrapPosition: cs.position,
+          wrapTopInViewport: Math.round(r.top - mr.top),
+          wrapBottomInViewport: Math.round(r.bottom - mr.top),
+          viewportH: Math.round(mr.height),
+          contentScrollH: first.scrollHeight,
+          contentClientH: first.clientHeight,
+          lineHeight: ci.lineHeight,
+          clampable: first.classList.contains('clampable'),
+          clamped: first.classList.contains('clamp'),
+          computedLineClamp: ci.webkitLineClamp,
+        };
+        diag.textContent = JSON.stringify(result, null, 2);
+        document.title = JSON.stringify(result);
+      }, 500);
+    }, 500);
+  });
+</script>
+</body>
+</html>
