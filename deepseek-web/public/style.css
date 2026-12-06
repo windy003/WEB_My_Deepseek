@@ -171,6 +171,13 @@ textarea {
   color: var(--text);
 }
 
+/* 用 ↑/↓ 键在对话列表中移动时的键盘高亮 */
+.conv-item.kbd-focus {
+  background: var(--bg-elev-2);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
 .conv-title {
   flex: 1;
   overflow: hidden;

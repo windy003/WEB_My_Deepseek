@@ -391,7 +391,11 @@
       item.append(title, del);
       item.addEventListener('click', () => selectConversation(conv.id));
       item.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter') selectConversation(conv.id);
+        if (event.target !== item) return; // 焦点在删除按钮等内部元素时不处理
+        if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+          event.preventDefault();
+          selectConversation(conv.id);
+        }
       });
       del.addEventListener('click', (event) => {
         event.stopPropagation();
@@ -1157,7 +1161,28 @@
     els.backdrop.hidden = true;
   }
 
-  els.menuBtn.addEventListener('click', () => {
+  function isSidebarVisible() {
+    return desktopQuery.matches
+      ? !document.body.classList.contains('sidebar-collapsed')
+      : document.body.classList.contains('sidebar-open');
+  }
+
+  function conversationItems() {
+    return Array.from(els.conversationList.querySelectorAll('.conv-item'));
+  }
+
+  // 把键盘高亮移到某个对话条目,并确保它出现在列表可视范围内
+  function focusConversationItem(item) {
+    if (!item) return;
+    els.conversationList.querySelectorAll('.conv-item.kbd-focus').forEach((el) => {
+      el.classList.remove('kbd-focus');
+    });
+    item.classList.add('kbd-focus');
+    item.focus({ preventScroll: true });
+    item.scrollIntoView({ block: 'nearest' });
+  }
+
+  function toggleSidebar() {
     if (desktopQuery.matches) {
       document.body.classList.toggle('sidebar-collapsed');
       try {
@@ -1170,8 +1195,11 @@
       }
       return;
     }
-    openSidebar();
-  });
+    if (document.body.classList.contains('sidebar-open')) closeSidebar();
+    else openSidebar();
+  }
+
+  els.menuBtn.addEventListener('click', toggleSidebar);
   els.backdrop.addEventListener('click', closeSidebar);
   els.newChatBtn.addEventListener('click', newConversation);
   els.newChatTopBtn.addEventListener('click', newConversation);
@@ -1263,6 +1291,64 @@
     els.messages.querySelectorAll('.user-actions').forEach((el) => {
       el.hidden = true;
     });
+  });
+
+  // Ctrl+B(或 macOS 的 Cmd+B)展开 / 折叠左侧面板;
+  // 展开后把焦点放到当前对话,方便直接用 ↑/↓ 选择历史记录
+  document.addEventListener('keydown', (event) => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+    if (event.key !== 'b' && event.key !== 'B') return;
+    if (!els.settingsModal.hidden) return;
+    event.preventDefault();
+
+    const wasVisible = isSidebarVisible();
+    toggleSidebar();
+    if (wasVisible) {
+      els.input.focus();
+      return;
+    }
+    const target =
+      els.conversationList.querySelector('.conv-item.active') || conversationItems()[0];
+    if (target) focusConversationItem(target);
+    else els.newChatBtn.focus();
+  });
+
+  // 侧边栏展开时:↑ / ↓ 在历史对话条目间移动,Enter 打开
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (event.isComposing || event.keyCode === 229) return;
+    if (!isSidebarVisible() || !els.settingsModal.hidden) return;
+
+    // 在输入框里时,方向键仍然用于移动光标
+    const target = event.target;
+    if (
+      target &&
+      target.closest &&
+      target.closest('input, textarea, select, [contenteditable]')
+    ) {
+      return;
+    }
+
+    const items = conversationItems();
+    if (!items.length) return;
+
+    let current = target && target.closest ? target.closest('.conv-item') : null;
+    if (!current) current = els.conversationList.querySelector('.conv-item.kbd-focus');
+    let idx = current ? items.indexOf(current) : -1;
+    if (idx === -1) {
+      const activeItem = els.conversationList.querySelector('.conv-item.active');
+      if (activeItem) idx = items.indexOf(activeItem);
+    }
+
+    const down = event.key === 'ArrowDown';
+    let next;
+    if (idx === -1) next = down ? 0 : items.length - 1;
+    else next = down ? Math.min(idx + 1, items.length - 1) : Math.max(idx - 1, 0);
+
+    event.preventDefault();
+    focusConversationItem(items[next]);
   });
 
   document.addEventListener('keydown', (event) => {
