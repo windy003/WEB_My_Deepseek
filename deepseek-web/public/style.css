@@ -378,10 +378,16 @@ textarea {
 
 .msg.user .msg-content {
   color: #fff;
-  /* 长按由应用自己处理(显示复制/编辑),关闭系统长按选择与菜单 */
-  -webkit-user-select: none;
-  user-select: none;
-  -webkit-touch-callout: none;
+}
+
+/* 触屏设备上长按由应用自己处理(显示复制/编辑),关闭系统长按选择与菜单;
+   带鼠标的设备(hover: hover)保持原生选中,支持划选 + Ctrl+C 复制 */
+@media (hover: none) {
+  .msg.user .msg-content {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
 }
 
 .msg-content {

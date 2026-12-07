@@ -647,8 +647,11 @@
       wrap.addEventListener('pointerup', cancelPress);
       wrap.addEventListener('pointercancel', cancelPress);
       wrap.addEventListener('pointerleave', cancelPress);
-      // 阻止系统长按菜单,统一由上面的长按逻辑处理
-      wrap.addEventListener('contextmenu', (event) => event.preventDefault());
+      // 触屏设备:阻止系统长按菜单,统一由上面的长按逻辑处理;
+      // 带鼠标的设备保留原生右键菜单(可右键复制)
+      if (window.matchMedia('(hover: none)').matches) {
+        wrap.addEventListener('contextmenu', (event) => event.preventDefault());
+      }
 
       // 单击长提问:展开 / 折叠;短提问单击不做事
       wrap.addEventListener('click', (event) => {
